@@ -11,6 +11,18 @@ func VisibleLen(str string) int {
 	return len(ansiEscape.ReplaceAllString(str, ""))
 }
 
+func FindAll(s string, t rune) []int {
+	result := make([]int, 0)
+
+	for i, r := range s {
+		if r == t {
+			result = append(result, i)
+		}
+	}
+
+	return result
+}
+
 // MaxLen finds the length of the longest string in a slice.
 func MaxLen(lines []string) int {
 	maxWidth := 0
