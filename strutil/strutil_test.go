@@ -7,6 +7,90 @@ import (
 	"github.com/jamieyoung5/gostrc/strutil"
 )
 
+func TestFindAll(t *testing.T) {
+	tests := []struct {
+		name  string
+		input string
+		char  rune
+		want  []int
+	}{
+		{
+			name:  "empty_string",
+			input: "",
+			char:  'a',
+			want:  []int{},
+		},
+		{
+			name:  "no_matches",
+			input: "hello",
+			char:  'z',
+			want:  []int{},
+		},
+		{
+			name:  "single_match",
+			input: "hello",
+			char:  'h',
+			want:  []int{0},
+		},
+		{
+			name:  "match_at_end",
+			input: "hello",
+			char:  'o',
+			want:  []int{4},
+		},
+		{
+			name:  "multiple_matches",
+			input: "hello",
+			char:  'l',
+			want:  []int{2, 3},
+		},
+		{
+			name:  "all_characters_match",
+			input: "aaa",
+			char:  'a',
+			want:  []int{0, 1, 2},
+		},
+		{
+			name:  "case_sensitive",
+			input: "aAaA",
+			char:  'A',
+			want:  []int{1, 3},
+		},
+		{
+			name:  "newlines",
+			input: "a\nb\nc",
+			char:  '\n',
+			want:  []int{1, 3},
+		},
+		{
+			name:  "multibyte_input_returns_byte_offsets",
+			input: "héllo",
+			char:  'l',
+			want:  []int{3, 4}, // é is 2 bytes
+		},
+		{
+			name:  "multibyte_search_rune",
+			input: "a😊b😊",
+			char:  '😊',
+			want:  []int{1, 6}, // 😊 is 4 bytes
+		},
+		{
+			name:  "multibyte_rune_not_present",
+			input: "hello",
+			char:  '£',
+			want:  []int{},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := strutil.FindAll(tt.input, tt.char); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("FindAll(%q, %q) = %v, want %v", tt.input, tt.char, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestMaxLen(t *testing.T) {
 	tests := []struct {
 		name  string
