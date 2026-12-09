@@ -18,6 +18,8 @@ This collection currently includes:
 - **Thread-Safe Stack:** A generic, concurrent-safe Stack implementation. (Found in `stack.go`)
 - **Thread-Safe Circular Queue:** A generic, concurrent-safe, fixed-size circular queue. (Found in `circular_queue.go`)
 - **Thread-Safe Trie:** Concurrent-safe trie implementation. (Found in `trie.go`)
+- **Thread-Safe Directed Graph:** A generic, concurrent-safe directed graph with values on its edges, indexed by both outgoing and incoming edges. (Found in `directional_graph.go`)
+- **Thread-Safe Cache:** A generic map guarded by a mutex. (Found in `cache/simple.go`)
 - **Slice Utilities:** A set of generic helper functions for common slice operations, such as:
     - `RandomSubset`
     - `Reverse`
@@ -36,5 +38,5 @@ This collection currently includes:
 ## Installation
 
 ```bash
-go get https://github.com/jamieyoung5/gostrc
+go get github.com/jamieyoung5/gostrc
 ```
