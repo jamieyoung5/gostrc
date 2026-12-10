@@ -19,6 +19,7 @@ This collection currently includes:
 - **Thread-Safe Circular Queue:** A generic, concurrent-safe, fixed-size circular queue. (Found in `circular_queue.go`)
 - **Thread-Safe Trie:** Concurrent-safe trie implementation. (Found in `trie.go`)
 - **Thread-Safe Directed Graph:** A generic, concurrent-safe directed graph with values on its edges, indexed by both outgoing and incoming edges. (Found in `directional_graph.go`)
+- **Thread-Safe Graph:** A generic, concurrent-safe undirected graph with values on its edges. (Found in `graph.go`)
 - **Thread-Safe Cache:** A generic map guarded by a mutex. (Found in `cache/simple.go`)
 - **Slice Utilities:** A set of generic helper functions for common slice operations, such as:
     - `RandomSubset`
