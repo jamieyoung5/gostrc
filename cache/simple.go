@@ -90,6 +90,13 @@ func (sc *Simple[K, V]) RemoveIf(key K, pred func(V) bool) bool {
 	return true
 }
 
+func (sc *Simple[K, V]) RemoveAll() {
+	sc.mu.Lock()
+	defer sc.mu.Unlock()
+
+	sc.data = make(map[K]V)
+}
+
 func (sc *Simple[K, V]) initialised() bool {
 	if sc.data == nil {
 		sc.data = make(map[K]V)
