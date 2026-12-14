@@ -96,6 +96,31 @@ func TestSimpleRemoveIf(t *testing.T) {
 	}
 }
 
+func TestSimpleRemoveAll(t *testing.T) {
+	sc := NewSimple[string, int]()
+	sc.Set("a", 1)
+	sc.Set("b", 2)
+
+	sc.RemoveAll()
+	if n := sc.Len(); n != 0 {
+		t.Fatalf("Len() after RemoveAll = %d; want 0", n)
+	}
+	if _, ok := sc.Get("a"); ok {
+		t.Fatal("expected miss after RemoveAll")
+	}
+
+	sc.Set("c", 3)
+	if v, ok := sc.Get("c"); !ok || v != 3 {
+		t.Fatalf("Get(c) after RemoveAll = %d, %v; want 3, true", v, ok)
+	}
+
+	var zero Simple[string, int]
+	zero.RemoveAll()
+	if !zero.SetIfAbsent("a", 1) {
+		t.Fatal("SetIfAbsent after RemoveAll on zero value = false; want true")
+	}
+}
+
 func TestSimpleLenValues(t *testing.T) {
 	sc := NewSimple[string, int]()
 	sc.Set("a", 1)
@@ -129,6 +154,7 @@ func TestSimpleConcurrent(t *testing.T) {
 			sc.Values()
 			sc.RemoveIf(key, func(int) bool { return true })
 			sc.Remove(key)
+			sc.RemoveAll()
 		}()
 	}
 	wg.Wait()
