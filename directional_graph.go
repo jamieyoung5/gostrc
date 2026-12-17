@@ -1,18 +1,24 @@
 package gostrc
 
 import (
+	"fmt"
 	"maps"
 	"sync"
+
+	"github.com/jamieyoung5/gostrc/journal"
 )
 
 // DiGraph is a directed graph of edges between nodes identified by K, each edge holding a value E.
 // A node exists only while it has edges.
 // https://en.wikipedia.org/wiki/Directed_graph
+//
+// DiGraph implements journal.Journaled, keyed by EdgeKey.
 type DiGraph[K comparable, E any] struct {
 	mu sync.Mutex
 
 	outgoing map[K]map[K]E
 	incoming map[K]map[K]E
+	hook     journal.Hook[EdgeKey[K], E]
 }
 
 func NewDiGraph[K comparable, E any]() *DiGraph[K, E] {
@@ -40,8 +46,8 @@ func (dg *DiGraph[K, E]) AddEdge(from, to K, e E) bool {
 		return false
 	}
 
-	link(dg.outgoing, from, to, e)
-	link(dg.incoming, to, from, e)
+	dg.addEdge(from, to, e)
+	dg.hook.Put(EdgeKey[K]{From: from, To: to}, e)
 
 	return true
 }
@@ -53,8 +59,8 @@ func (dg *DiGraph[K, E]) RemoveEdge(from, to K) (E, bool) {
 
 	e, ok := dg.outgoing[from][to]
 	if ok {
-		unlink(dg.outgoing, from, to)
-		unlink(dg.incoming, to, from)
+		dg.removeEdge(from, to)
+		dg.hook.Delete(EdgeKey[K]{From: from, To: to})
 	}
 
 	return e, ok
@@ -67,9 +73,13 @@ func (dg *DiGraph[K, E]) RemoveNode(n K) {
 
 	for to := range dg.outgoing[n] {
 		unlink(dg.incoming, to, n)
+		dg.hook.Delete(EdgeKey[K]{From: n, To: to})
 	}
 	for from := range dg.incoming[n] {
 		unlink(dg.outgoing, from, n)
+		if from != n {
+			dg.hook.Delete(EdgeKey[K]{From: from, To: n})
+		}
 	}
 
 	delete(dg.outgoing, n)
@@ -90,6 +100,49 @@ func (dg *DiGraph[K, E]) In(n K) map[K]E {
 	defer dg.mu.Unlock()
 
 	return maps.Clone(dg.incoming[n])
+}
+
+// OnChange implements journal.Journaled
+func (dg *DiGraph[K, E]) OnChange(f func(journal.Change[EdgeKey[K], E])) {
+	dg.mu.Lock()
+	defer dg.mu.Unlock()
+
+	dg.hook.Subscribe(f)
+}
+
+// Apply implements journal.Journaled. A set must be for an edge that does not exist, and a delete
+// for one that does.
+func (dg *DiGraph[K, E]) Apply(c journal.Change[EdgeKey[K], E]) error {
+	dg.mu.Lock()
+	defer dg.mu.Unlock()
+
+	from, to := c.Key.From, c.Key.To
+	_, exists := dg.outgoing[from][to]
+
+	if c.Deleted {
+		if !exists {
+			return fmt.Errorf("%w: digraph delete of missing edge %v->%v", journal.ErrInvalidChange, from, to)
+		}
+		dg.removeEdge(from, to)
+		return nil
+	}
+
+	if exists {
+		return fmt.Errorf("%w: digraph set of existing edge %v->%v", journal.ErrInvalidChange, from, to)
+	}
+	dg.addEdge(from, to, c.Value)
+
+	return nil
+}
+
+func (dg *DiGraph[K, E]) addEdge(from, to K, e E) {
+	link(dg.outgoing, from, to, e)
+	link(dg.incoming, to, from, e)
+}
+
+func (dg *DiGraph[K, E]) removeEdge(from, to K) {
+	unlink(dg.outgoing, from, to)
+	unlink(dg.incoming, to, from)
 }
 
 func link[K comparable, E any](m map[K]map[K]E, a, b K, e E) {
