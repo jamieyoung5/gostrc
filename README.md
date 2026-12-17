@@ -35,6 +35,27 @@ This collection currently includes:
     - `PadRows`
     - `PadVisibleRows`
     - `SideBySide` (Found in `strutil/strutil.go`)
+- **Persistence:** Save any of the data structures above (except Dancing Links and the utilities) to an append-only log file and restore them from it, with compaction and crash recovery. (Found in `persist/`, built on the change events in `journal/`)
+
+## Persistence
+
+Every data structure reports its changes as `journal.Change` values (an entry being set or deleted) and can replay them. `persist` writes these to a file without knowing about any specific data structure:
+
+```go
+s := gostrc.NewStack[int]()
+
+log, err := persist.Open("stack.log", s) // replays stack.log into s, then logs every change
+if err != nil {
+    return err
+}
+defer log.Close()
+
+s.Push(1) // written to stack.log
+
+log.Compact() // rewrite the log with only what is needed to rebuild the current state
+```
+
+Options: `persist.WithCodec(persist.Gob)` (JSON is the default), `persist.WithSync()` to fsync on every write, `persist.WithPerm(0o600)`.
 
 ## Installation
 
