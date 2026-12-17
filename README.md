@@ -50,12 +50,14 @@ if err != nil {
 }
 defer log.Close()
 
-s.Push(1) // written to stack.log
+s.Push(1) // written to stack.log in the background, and on disk within about a second
 
-log.Compact() // rewrite the log with only what is needed to rebuild the current state
+log.Flush() // wait until every change so far is on disk
 ```
 
-Options: `persist.WithCodec(persist.Gob)` (JSON is the default), `persist.WithSync()` to fsync on every write, `persist.WithPerm(0o600)`.
+The log is compacted automatically as it grows, and locked while open so only one `Log` can use it.
+
+Options: `persist.WithCodec(persist.Gob)` (JSON is the default), `persist.WithSync()` to fsync every change before the method that made it returns, `persist.WithPerm(0o600)`.
 
 ## Installation
 
