@@ -292,6 +292,36 @@ func TestCompactGraph(t *testing.T) {
 	}
 }
 
+func TestCompactGraphUpdates(t *testing.T) {
+	path := logPath(t)
+
+	g := gostrc.NewGraph[string, int]()
+	l, err := persist.Open(path, g)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	g.AddEdge("a", "b", 1)
+	for i := range 20 {
+		g.SetEdge("b", "a", i)
+	}
+	g.SetEdge("c", "a", 7)
+	if err := l.Compact(); err != nil {
+		t.Fatalf("Compact: %v", err)
+	}
+	mustClose(t, l)
+
+	restored := gostrc.NewGraph[string, int]()
+	l, err = persist.Open(path, restored)
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	defer mustClose(t, l)
+
+	if got := restored.Edges("a"); !maps.Equal(got, map[string]int{"b": 19, "c": 7}) {
+		t.Errorf("restored edges of a = %v; want map[b:19 c:7]", got)
+	}
+}
+
 func TestCompactPreservesPermissions(t *testing.T) {
 	path := logPath(t)
 

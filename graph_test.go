@@ -75,3 +75,37 @@ func TestGraph_RemoveNode(t *testing.T) {
 		t.Errorf("expected only c-b left on c, got %v", edges)
 	}
 }
+
+func TestGraph_SetEdge(t *testing.T) {
+	g := gostrc.NewGraph[string, int]()
+	g.SetEdge("a", "b", 1)
+	g.SetEdge("b", "a", 2)
+
+	if e, ok := g.Edge("a", "b"); !ok || e != 2 {
+		t.Errorf("expected a-b = 2, got %d, %v", e, ok)
+	}
+	if edges := g.Edges("b"); !maps.Equal(edges, map[string]int{"a": 2}) {
+		t.Errorf("unexpected edges for b: %v", edges)
+	}
+}
+
+func TestGraph_All(t *testing.T) {
+	g := gostrc.NewGraph[string, int]()
+	g.AddEdge("a", "b", 1)
+	g.AddEdge("c", "a", 2)
+	g.AddEdge("d", "d", 3)
+
+	got := make(map[gostrc.EdgeKey[string]]int)
+	for k, e := range g.All() {
+		got[k] = e
+		g.RemoveEdge(k.From, k.To) // changing the graph while iterating is allowed
+	}
+
+	want := map[gostrc.EdgeKey[string]]int{{From: "a", To: "b"}: 1, {From: "c", To: "a"}: 2, {From: "d", To: "d"}: 3}
+	if !maps.Equal(got, want) {
+		t.Errorf("All() = %v; want %v", got, want)
+	}
+	if len(g.Edges("a")) != 0 {
+		t.Error("expected every edge removed")
+	}
+}

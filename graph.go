@@ -2,6 +2,7 @@ package gostrc
 
 import (
 	"fmt"
+	"iter"
 	"sync"
 
 	"github.com/jamieyoung5/gostrc/journal"
@@ -68,6 +69,14 @@ func (g *Graph[K, E]) AddEdge(a, b K, e E) bool {
 	return true
 }
 
+// SetEdge sets the edge between two nodes, replacing it if it exists
+func (g *Graph[K, E]) SetEdge(a, b K, e E) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	g.hook.Put(g.setEdge(a, b, e), e)
+}
+
 // RemoveEdge removes the edge between two nodes and returns it
 func (g *Graph[K, E]) RemoveEdge(a, b K) (E, bool) {
 	g.mu.Lock()
@@ -108,6 +117,33 @@ func (g *Graph[K, E]) Edges(n K) map[K]E {
 	return values(g.edges[n])
 }
 
+// All returns every edge, each once, keyed by its nodes in the order they were given to AddEdge.
+// It iterates over a copy, so the loop may change the graph.
+func (g *Graph[K, E]) All() iter.Seq2[EdgeKey[K], E] {
+	g.mu.Lock()
+	type edge struct {
+		key EdgeKey[K]
+		val E
+	}
+	var all []edge
+	for a, edges := range g.edges {
+		for b, e := range edges {
+			if e.from == a {
+				all = append(all, edge{EdgeKey[K]{From: a, To: b}, e.val})
+			}
+		}
+	}
+	g.mu.Unlock()
+
+	return func(yield func(EdgeKey[K], E) bool) {
+		for _, e := range all {
+			if !yield(e.key, e.val) {
+				return
+			}
+		}
+	}
+}
+
 // OnChange implements journal.Journaled
 func (g *Graph[K, E]) OnChange(f func(journal.Change[EdgeKey[K], E])) {
 	g.mu.Lock()
@@ -116,8 +152,7 @@ func (g *Graph[K, E]) OnChange(f func(journal.Change[EdgeKey[K], E])) {
 	g.hook.Subscribe(f)
 }
 
-// Apply implements journal.Journaled. A set must be for an edge that does not exist, and a delete
-// for one that does.
+// Apply implements journal.Journaled. A delete must be for an edge that exists.
 func (g *Graph[K, E]) Apply(c journal.Change[EdgeKey[K], E]) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -133,12 +168,20 @@ func (g *Graph[K, E]) Apply(c journal.Change[EdgeKey[K], E]) error {
 		return nil
 	}
 
-	if exists {
-		return fmt.Errorf("%w: graph set of existing edge %v-%v", journal.ErrInvalidChange, a, b)
-	}
-	g.addEdge(a, b, c.Value)
+	g.setEdge(a, b, c.Value)
 
 	return nil
+}
+
+// setEdge sets the edge between a and b and returns its key. An edge that exists keeps the
+// orientation it was added with.
+func (g *Graph[K, E]) setEdge(a, b K, e E) EdgeKey[K] {
+	if old, ok := g.edges[a][b]; ok && old.from != a {
+		a, b = b, a
+	}
+	g.addEdge(a, b, e)
+
+	return EdgeKey[K]{From: a, To: b}
 }
 
 func (g *Graph[K, E]) addEdge(a, b K, e E) {
