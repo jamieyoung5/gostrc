@@ -2,6 +2,7 @@ package gostrc
 
 import (
 	"fmt"
+	"iter"
 	"maps"
 	"sync"
 
@@ -37,7 +38,7 @@ func (dg *DiGraph[K, E]) Edge(from, to K) (E, bool) {
 	return e, ok
 }
 
-// AddEdge adds an edge from one node to another, returning false if it already exists
+// AddEdge adds an edge from one node to another, and returns false if it already exists
 func (dg *DiGraph[K, E]) AddEdge(from, to K, e E) bool {
 	dg.mu.Lock()
 	defer dg.mu.Unlock()
@@ -50,6 +51,15 @@ func (dg *DiGraph[K, E]) AddEdge(from, to K, e E) bool {
 	dg.hook.Put(EdgeKey[K]{From: from, To: to}, e)
 
 	return true
+}
+
+// SetEdge sets the edge from one node to another and replaces it if it exists
+func (dg *DiGraph[K, E]) SetEdge(from, to K, e E) {
+	dg.mu.Lock()
+	defer dg.mu.Unlock()
+
+	dg.addEdge(from, to, e)
+	dg.hook.Put(EdgeKey[K]{From: from, To: to}, e)
 }
 
 // RemoveEdge removes the edge from one node to another and returns it
@@ -102,6 +112,30 @@ func (dg *DiGraph[K, E]) In(n K) map[K]E {
 	return maps.Clone(dg.incoming[n])
 }
 
+// All returns every edge, keyed by the nodes it goes from and to.
+func (dg *DiGraph[K, E]) All() iter.Seq2[EdgeKey[K], E] {
+	dg.mu.Lock()
+	type edge struct {
+		key EdgeKey[K]
+		val E
+	}
+	var all []edge
+	for from, edges := range dg.outgoing {
+		for to, e := range edges {
+			all = append(all, edge{EdgeKey[K]{From: from, To: to}, e})
+		}
+	}
+	dg.mu.Unlock()
+
+	return func(yield func(EdgeKey[K], E) bool) {
+		for _, e := range all {
+			if !yield(e.key, e.val) {
+				return
+			}
+		}
+	}
+}
+
 // OnChange implements journal.Journaled
 func (dg *DiGraph[K, E]) OnChange(f func(journal.Change[EdgeKey[K], E])) {
 	dg.mu.Lock()
@@ -110,8 +144,7 @@ func (dg *DiGraph[K, E]) OnChange(f func(journal.Change[EdgeKey[K], E])) {
 	dg.hook.Subscribe(f)
 }
 
-// Apply implements journal.Journaled. A set must be for an edge that does not exist, and a delete
-// for one that does.
+// Apply implements journal.Journaled. Note that a delete must be for an edge that exists.
 func (dg *DiGraph[K, E]) Apply(c journal.Change[EdgeKey[K], E]) error {
 	dg.mu.Lock()
 	defer dg.mu.Unlock()
@@ -127,9 +160,6 @@ func (dg *DiGraph[K, E]) Apply(c journal.Change[EdgeKey[K], E]) error {
 		return nil
 	}
 
-	if exists {
-		return fmt.Errorf("%w: digraph set of existing edge %v->%v", journal.ErrInvalidChange, from, to)
-	}
 	dg.addEdge(from, to, c.Value)
 
 	return nil
@@ -152,7 +182,6 @@ func link[K comparable, E any](m map[K]map[K]E, a, b K, e E) {
 	m[a][b] = e
 }
 
-// unlink deletes m[a][b], dropping m[a] once it is empty
 func unlink[K comparable, E any](m map[K]map[K]E, a, b K) {
 	delete(m[a], b)
 	if len(m[a]) == 0 {

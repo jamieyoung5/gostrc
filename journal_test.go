@@ -209,9 +209,48 @@ func TestGraphApplyRejectsInvalid(t *testing.T) {
 	if err := g.Apply(journal.Change[EdgeKey[string], int]{Key: EdgeKey[string]{"a", "b"}, Deleted: true}); !errors.Is(err, journal.ErrInvalidChange) {
 		t.Errorf("delete missing: err = %v; want ErrInvalidChange", err)
 	}
+}
+
+func TestGraphSetEdgeKeepsAddOrientation(t *testing.T) {
+	g := NewGraph[string, int]()
+	changes := record(g)
+
 	g.AddEdge("a", "b", 1)
-	if err := g.Apply(journal.Change[EdgeKey[string], int]{Key: EdgeKey[string]{"b", "a"}, Value: 2}); !errors.Is(err, journal.ErrInvalidChange) {
-		t.Errorf("set existing: err = %v; want ErrInvalidChange", err)
+	g.SetEdge("b", "a", 2)
+	g.SetEdge("c", "d", 3)
+	g.RemoveEdge("b", "a")
+
+	want := []journal.Change[EdgeKey[string], int]{
+		{Key: EdgeKey[string]{"a", "b"}, Value: 1},
+		{Key: EdgeKey[string]{"a", "b"}, Value: 2},
+		{Key: EdgeKey[string]{"c", "d"}, Value: 3},
+		{Key: EdgeKey[string]{"a", "b"}, Deleted: true},
+	}
+	if !slices.Equal(*changes, want) {
+		t.Fatalf("changes = %+v; want %+v", *changes, want)
+	}
+
+	copied := NewGraph[string, int]()
+	replay(t, copied, (*changes)[:2])
+	if got, _ := copied.Edge("a", "b"); got != 2 {
+		t.Errorf("replayed a-b = %d; want 2", got)
+	}
+}
+
+func TestGraphApplySetReplaces(t *testing.T) {
+	g := NewGraph[string, int]()
+	g.AddEdge("a", "b", 1)
+
+	if err := g.Apply(journal.Change[EdgeKey[string], int]{Key: EdgeKey[string]{"b", "a"}, Value: 2}); err != nil {
+		t.Fatalf("set existing: %v", err)
+	}
+
+	var keys []EdgeKey[string]
+	for k := range g.All() {
+		keys = append(keys, k)
+	}
+	if got, _ := g.Edge("a", "b"); got != 2 || !slices.Equal(keys, []EdgeKey[string]{{"a", "b"}}) {
+		t.Errorf("a-b = %d, keys %v; want 2, [{a b}]", got, keys)
 	}
 }
 
@@ -243,6 +282,28 @@ func TestDiGraphJournal(t *testing.T) {
 	}
 	if deletes != 3 {
 		t.Errorf("RemoveNode reported %d deletes; want 3 (a->b, c->a, a->a once)", deletes)
+	}
+}
+
+func TestDiGraphSetEdge(t *testing.T) {
+	dg := NewDiGraph[string, int]()
+	changes := record(dg)
+
+	dg.SetEdge("a", "b", 1)
+	dg.SetEdge("a", "b", 2)
+
+	want := []journal.Change[EdgeKey[string], int]{
+		{Key: EdgeKey[string]{"a", "b"}, Value: 1},
+		{Key: EdgeKey[string]{"a", "b"}, Value: 2},
+	}
+	if !slices.Equal(*changes, want) {
+		t.Fatalf("changes = %+v; want %+v", *changes, want)
+	}
+
+	copied := NewDiGraph[string, int]()
+	replay(t, copied, *changes)
+	if got := copied.In("b"); !maps.Equal(got, map[string]int{"a": 2}) {
+		t.Errorf("replayed In(b) = %v; want map[a:2]", got)
 	}
 }
 

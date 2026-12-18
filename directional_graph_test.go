@@ -82,3 +82,38 @@ func TestDiGraph_RemoveNode(t *testing.T) {
 		t.Error("expected unrelated edge b->c to remain")
 	}
 }
+
+func TestDiGraph_SetEdge(t *testing.T) {
+	dg := gostrc.NewDiGraph[string, int]()
+	dg.SetEdge("a", "b", 1)
+	dg.SetEdge("a", "b", 2)
+	dg.SetEdge("b", "a", 3)
+
+	if e, ok := dg.Edge("a", "b"); !ok || e != 2 {
+		t.Errorf("expected a->b = 2, got %d, %v", e, ok)
+	}
+	if in := dg.In("b"); !maps.Equal(in, map[string]int{"a": 2}) {
+		t.Errorf("unexpected In(b): %v", in)
+	}
+}
+
+func TestDiGraph_All(t *testing.T) {
+	dg := gostrc.NewDiGraph[string, int]()
+	dg.AddEdge("a", "b", 1)
+	dg.AddEdge("b", "a", 2)
+	dg.AddEdge("c", "c", 3)
+
+	got := make(map[gostrc.EdgeKey[string]]int)
+	for k, e := range dg.All() {
+		got[k] = e
+		dg.RemoveEdge(k.From, k.To)
+	}
+
+	want := map[gostrc.EdgeKey[string]]int{{From: "a", To: "b"}: 1, {From: "b", To: "a"}: 2, {From: "c", To: "c"}: 3}
+	if !maps.Equal(got, want) {
+		t.Errorf("All() = %v; want %v", got, want)
+	}
+	if len(dg.Out("a")) != 0 || len(dg.In("a")) != 0 {
+		t.Error("expected every edge removed")
+	}
+}

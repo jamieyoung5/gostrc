@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 
@@ -147,7 +149,7 @@ func TestCorruptRecordBeforeEndFails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	data[9] ^= 0xff // inside the first record's payload
+	data[13] ^= 0xff // inside the first record's payload
 	if err := os.WriteFile(path, data, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -190,6 +192,9 @@ func TestCompactQueue(t *testing.T) {
 		}
 	}
 
+	if err := l.Flush(); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
 	before, _ := os.Stat(path)
 	if err := l.Compact(); err != nil {
 		t.Fatalf("Compact: %v", err)
@@ -284,6 +289,36 @@ func TestCompactGraph(t *testing.T) {
 
 	if got := restored.Edges("a"); !maps.Equal(got, map[string]int{"b": 2}) {
 		t.Errorf("restored edges of a = %v; want map[b:2]", got)
+	}
+}
+
+func TestCompactGraphUpdates(t *testing.T) {
+	path := logPath(t)
+
+	g := gostrc.NewGraph[string, int]()
+	l, err := persist.Open(path, g)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	g.AddEdge("a", "b", 1)
+	for i := range 20 {
+		g.SetEdge("b", "a", i)
+	}
+	g.SetEdge("c", "a", 7)
+	if err := l.Compact(); err != nil {
+		t.Fatalf("Compact: %v", err)
+	}
+	mustClose(t, l)
+
+	restored := gostrc.NewGraph[string, int]()
+	l, err = persist.Open(path, restored)
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	defer mustClose(t, l)
+
+	if got := restored.Edges("a"); !maps.Equal(got, map[string]int{"b": 19, "c": 7}) {
+		t.Errorf("restored edges of a = %v; want map[b:19 c:7]", got)
 	}
 }
 
@@ -416,4 +451,170 @@ func keys(sc *cache.Simple[int, int]) []int {
 		}
 	}
 	return out
+}
+
+func TestDamagedLengthFails(t *testing.T) {
+	path := logPath(t)
+
+	s := gostrc.NewStack[int]()
+	l, err := persist.Open(path, s)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	s.Push(1)
+	s.Push(2)
+	s.Push(3)
+	mustClose(t, l)
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data[0] = 0xff // the first record's length now reaches past the end of the file
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := persist.Open(path, gostrc.NewStack[int]()); !errors.Is(err, persist.ErrCorrupt) {
+		t.Errorf("Open: err = %v; want ErrCorrupt", err)
+	}
+	if info, _ := os.Stat(path); info.Size() != int64(len(data)) {
+		t.Errorf("log was truncated to %d bytes; want it left at %d", info.Size(), len(data))
+	}
+}
+
+func TestZeroFilledTailIsRemoved(t *testing.T) {
+	path := logPath(t)
+
+	s := gostrc.NewStack[int]()
+	l, err := persist.Open(path, s)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	s.Push(1)
+	s.Push(2)
+	mustClose(t, l)
+
+	// Some filesystems leave zeros after a crash
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Write(make([]byte, 4096)); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+
+	restored := gostrc.NewStack[int]()
+	l, err = persist.Open(path, restored)
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	defer mustClose(t, l)
+
+	if got := drainStack(restored); !slices.Equal(got, []int{2, 1}) {
+		t.Errorf("restored = %v; want [2 1]", got)
+	}
+}
+
+func TestFlushWritesChanges(t *testing.T) {
+	path := logPath(t)
+
+	sc := cache.NewSimple[string, int]()
+	l, err := persist.Open(path, sc)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer mustClose(t, l)
+
+	sc.Set("a", 1)
+	sc.Set("b", 2)
+	if err := l.Flush(); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copyPath := logPath(t)
+	if err := os.WriteFile(copyPath, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	restored := cache.NewSimple[string, int]()
+	l2, err := persist.Open(copyPath, restored)
+	if err != nil {
+		t.Fatalf("open copy: %v", err)
+	}
+	defer mustClose(t, l2)
+
+	if restored.Len() != 2 {
+		t.Errorf("restored %d entries; want 2", restored.Len())
+	}
+}
+
+func TestAutoCompact(t *testing.T) {
+	path := logPath(t)
+
+	sc := cache.NewSimple[string, string]()
+	l, err := persist.Open(path, sc)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+
+	// 5 MiB of overwrites passes the 4 MiB minimum once
+	value := strings.Repeat("x", 64<<10)
+	for i := range 80 {
+		sc.Set("k", value+strconv.Itoa(i))
+	}
+	if err := l.Flush(); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+	mustClose(t, l)
+
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Size() > 2<<20 {
+		t.Errorf("log is %d bytes; want it compacted below 2 MiB", info.Size())
+	}
+
+	restored := cache.NewSimple[string, string]()
+	l, err = persist.Open(path, restored)
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	defer mustClose(t, l)
+
+	if got, _ := restored.Get("k"); got != value+"79" || restored.Len() != 1 {
+		t.Errorf("restored %d entries, last value ends %q; want 1 entry ending 79", restored.Len(), got[len(got)-2:])
+	}
+}
+
+func TestOversizedChange(t *testing.T) {
+	path := logPath(t)
+
+	sc := cache.NewSimple[string, string]()
+	l, err := persist.Open(path, sc)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	big := strings.Repeat("y", 6<<20)
+	sc.Set("a", "small")
+	sc.Set("b", big)
+	sc.Set("c", "small")
+	mustClose(t, l)
+
+	restored := cache.NewSimple[string, string]()
+	l, err = persist.Open(path, restored)
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	defer mustClose(t, l)
+
+	if got, _ := restored.Get("b"); got != big || restored.Len() != 3 {
+		t.Errorf("restored %d entries, len(b) = %d; want 3 entries, %d", restored.Len(), len(got), len(big))
+	}
 }
